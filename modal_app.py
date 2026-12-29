@@ -61,3 +61,52 @@ image = image.run_commands("npm run build").env({
 @modal.web_server(3000, startup_timeout=60)
 def web():
     subprocess.Popen(["node", "server/dist/index.js"], cwd="/app", env=os.environ.copy())
+
+
+# The clock never opens SQLite or receives publishing credentials. The web
+# process is the only writer and also owns Instagram's short-lived file links.
+clock_data = data.with_mount_options(read_only=True)
+
+
+def should_wake(marker: Path, now_ms: int) -> bool:
+    try:
+        value = marker.read_text(encoding="ascii").strip()
+        if value == "idle":
+            return False
+        # Start the web container one tick ahead. Only Node can claim due rows.
+        return int(value) <= now_ms + 60_000
+    except (FileNotFoundError, ValueError):
+        # Bootstrap existing deployments and repair a missing or invalid marker.
+        return True
+
+
+@app.function(
+    schedule=modal.Cron("* * * * *"),
+    volumes={"/data": clock_data},
+    cpu=0.125,
+    memory=128,
+    min_containers=0,
+    max_containers=1,
+    scaledown_window=2,
+    timeout=90,
+)
+def publishing_clock():
+    import json
+    import time
+    from urllib.request import urlopen
+
+    # A warm worker may still have the previous minute's Volume snapshot.
+    clock_data.reload()
+    if not should_wake(Path("/data/next-publish-ms"), int(time.time() * 1000)):
+        return "idle"
+
+    origin = web.get_web_url()
+    if not origin:
+        raise RuntimeError("VidPush web endpoint is unavailable")
+    # No new privileged endpoint. Starting Node starts its due-row dispatcher;
+    # while uploading, further ticks keep the existing container available.
+    with urlopen(origin.rstrip("/") + "/api/health", timeout=60) as response:
+        if json.load(response).get("ok") is not True:
+            raise RuntimeError("VidPush did not become healthy")
+    print("Scheduled publishing checked the VidPush web container")
+    return "awake"

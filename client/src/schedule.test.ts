@@ -7,6 +7,7 @@ import {
   initialConfirmDests,
   localInputToUtcMs,
   longUploadWarning,
+  needsScheduleRefresh,
   SCHEDULE_PRESETS,
   tomorrowAtHour,
   utcMsToLocalInput,
@@ -172,5 +173,19 @@ describe("formatSize", () => {
     expect(formatSize(2048)).toBe("2.0 KB");
     expect(formatSize(5 * 1024 * 1024)).toBe("5.00 MB");
     expect(formatSize(2 * 1024 ** 3)).toBe("2.00 GB");
+  });
+});
+
+describe("scheduled dashboard refresh", () => {
+  const publishAt = "2027-01-01T01:00:00Z";
+  const now = Date.parse(publishAt);
+  it("leaves an empty, future or finished queue idle", () => {
+    expect(needsScheduleRefresh([], now)).toBe(false);
+    expect(needsScheduleRefresh([{ status: "scheduled", publishAt }], now - 1)).toBe(false);
+    expect(needsScheduleRefresh(["done", "error", "cancelled"].map(status => ({status, publishAt})), now)).toBe(false);
+  });
+  it("refreshes due and active uploads", () => {
+    expect(needsScheduleRefresh([{ status: "scheduled", publishAt }], now)).toBe(true);
+    expect(needsScheduleRefresh([{ status: "uploading", publishAt }], now)).toBe(true);
   });
 });

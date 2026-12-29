@@ -128,3 +128,9 @@ export function validateQueueFile(
   if (dests.instagram && title.length > 2200) return "Instagram captions must be at most 2,200 characters.";
   return null;
 }
+
+/** The dashboard only needs progress updates once a held post is due. */
+export function needsScheduleRefresh(items: { status: string; publishAt: string }[], now: number) {
+  return items.some(row => row.status === "uploading" ||
+    (row.status === "scheduled" && Date.parse(row.publishAt) <= now));
+}

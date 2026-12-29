@@ -91,12 +91,35 @@ export type ScheduledRow = {
   thumb_path: string | null;
 };
 
+// The independent Modal clock only reads this hint. A stale hint may wake
+// the app unnecessarily, but cannot authorize an early or cancelled post.
+let lastHint: string | undefined;
+export function syncPublishHint(): void {
+  const { next } = db.prepare(`
+    SELECT MIN(CASE WHEN status = 'uploading' THEN 0 ELSE publish_at END) AS next
+    FROM scheduled_posts WHERE status IN ('scheduled','uploading')
+  `).get() as { next: number | null };
+  const hint = next === null ? "idle" : String(next);
+  const file = path.join(dataDir(), "next-publish-ms");
+  if (lastHint === hint && fs.existsSync(file)) return;
+  try {
+    fs.writeFileSync(file + ".tmp", hint, { mode: 0o600 });
+    fs.renameSync(file + ".tmp", file);
+    lastHint = hint;
+  } catch (error) {
+    // Don't reject an already-stored post. Retry the hint on the next timer tick.
+    lastHint = undefined;
+    console.error("Cannot update scheduling hint", error);
+  }
+}
+
 export function createScheduled(row: Omit<ScheduledRow, "status" | "job_id" | "error" | "completed_at" | "thumb_path"> & { thumb_path?: string | null }): ScheduledRow {
   const full: ScheduledRow = { ...row, thumb_path: row.thumb_path ?? null, status: "scheduled", job_id: null, error: null, completed_at: null };
   db.prepare(
     `INSERT INTO scheduled_posts (id, user_id, file_path, original_name, size, title, description, destinations, publish_at, status, job_id, error, created_at, thumb_path)
      VALUES (@id, @user_id, @file_path, @original_name, @size, @title, @description, @destinations, @publish_at, @status, @job_id, @error, @created_at, @thumb_path)`
   ).run(full);
+  syncPublishHint();
   return full;
 }
 
@@ -112,6 +135,7 @@ export function getScheduled(id: string): ScheduledRow | undefined {
 
 export function updateScheduledTime(id: string, publishAt: number): void {
   db.prepare("UPDATE scheduled_posts SET publish_at = ? WHERE id = ?").run(publishAt, id);
+  syncPublishHint();
 }
 
 export function updateScheduledTitle(id: string, title: string): void {
@@ -127,6 +151,7 @@ export function setScheduledState(id: string, status: ScheduledStatus, error: st
   } else {
     db.prepare("UPDATE scheduled_posts SET status = ?, error = ? WHERE id = ?").run(status, error, id);
   }
+  syncPublishHint();
 }
 
 /**
@@ -148,12 +173,9 @@ export function pruneTerminalScheduled(cutoffMs: number): string[] {
   return rows.map(r => r.id);
 }
 
-export function setScheduledJob(id: string, jobId: string): void {
-  db.prepare("UPDATE scheduled_posts SET job_id = ? WHERE id = ?").run(jobId, id);
-}
-
 export function deleteScheduled(id: string): void {
   db.prepare("DELETE FROM scheduled_posts WHERE id = ?").run(id);
+  syncPublishHint();
 }
 
 export type OauthRow = {

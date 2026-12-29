@@ -67,12 +67,35 @@ lost on an abrupt failure. Local secrets, the local database, and uploaded video
 are excluded from the image. Temporary uploads remain on container disk and are
 deleted after processing.
 
-One container stays running to support the existing background upload workers;
-it incurs compute charges while idle. Do not increase the container count while
-the app uses SQLite and in-memory OAuth state and jobs. Container replacement,
-crashes, or deployments can interrupt uploads and lose job status or an OAuth
-handshake. Finish uploads before redeploying. Durable job queues and a managed
-database are needed before expanding beyond this personal PoC deployment.
+The web service scales to zero with a 15-minute idle window. Keep
+`max_containers=1` because SQLite, Instagram file links, active uploads and
+OAuth state belong to the web process. Finish live uploads before redeploying.
+
+## Scheduled publishing
+
+YouTube and Facebook schedule natively. For TikTok and Instagram, wait for
+VidPush to confirm that the video is held before closing your browser.
+The web process stores the video, optional cover and schedule under /data.
+
+The independent Modal function `publishing_clock` runs every minute. It reads
+only the next due time from `next-publish-ms` on a read-only Volume mount.
+With an empty or distant queue it exits without contacting the web service.
+For a missing marker, an upload in progress, or a publish time within one
+minute, it requests the web health endpoint. The clock needs no OAuth secrets.
+Its short runs consume some compute even when there are no posts.
+
+Node checks the authoritative queue immediately on startup and every 15 seconds
+while awake. It claims jobs in SQLite only after their due time. A stale marker
+can cause an extra wake or a delay. Volume sync, cold starts and platform
+processing mean the selected time is a target. A restart flags persisted
+in-flight jobs for manual review. Check each platform before resubmitting
+because provider writes and Volume commits are not a single transaction.
+
+To verify, inspect `publishing_clock` invocations in Modal. In a test environment
+schedule a private test clip more than 20 minutes ahead, close all tabs, check
+that the web container sleeps, then verify a single publication and a terminal
+status. The local development server must stay running. Run the clock simulation
+with `python -m unittest test_publishing_clock` in an environment with Modal installed.
 
 Verify `/api/health`, the sign-in page, unauthorized API rejection, successful
 Google login, each configured OAuth connection, and a small video upload after deployment.

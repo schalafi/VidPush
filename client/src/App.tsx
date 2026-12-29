@@ -33,6 +33,7 @@ import {
   initialConfirmDests,
   localInputToUtcMs,
   longUploadWarning,
+  needsScheduleRefresh,
   SCHEDULE_PRESETS,
   utcMsToLocalInput,
   validateQueueFile,
@@ -289,9 +290,23 @@ export default function App() {
   useEffect(() => {
     if (!authenticated) return;
     void refreshScheduled();
-    const t = window.setInterval(() => void refreshScheduled(), 15000);
-    return () => window.clearInterval(t);
+    const onReturn = () => {
+      if (document.visibilityState === "visible") void refreshScheduled();
+    };
+    document.addEventListener("visibilitychange", onReturn);
+    return () => document.removeEventListener("visibilitychange", onReturn);
   }, [authenticated, refreshScheduled]);
+
+  // Check the local timestamps without keeping the web container alive.
+  useEffect(() => {
+    if (!authenticated || !scheduled.length) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible" && needsScheduleRefresh(scheduled, Date.now())) {
+        void refreshScheduled();
+      }
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [authenticated, scheduled, refreshScheduled]);
 
   const itemsRef = useRef<QueueItem[]>([]);
   itemsRef.current = items;
@@ -997,9 +1012,11 @@ export default function App() {
       <section className="card scheduled-card">
         <h2>Scheduled</h2>
         <p className="hint">
-          YouTube and Facebook schedule directly on the platform at upload time. TikTok and
-          Instagram videos are held here by VidPush and publish at their time — the server must
-          be running when the time arrives.
+          YouTube and Facebook schedule directly on their platforms. VidPush holds TikTok and Instagram videos.
+          {" "}{import.meta.env.PROD
+            ? "After scheduling finishes, you can close the tab. The publishing worker wakes VidPush automatically."
+            : "Keep the local API running until publishing finishes."}
+          {" "}Processing can take a few minutes.
         </p>
         {scheduledErr && <div className="banner error" role="alert">{scheduledErr}</div>}
         {scheduled.length === 0 ? (

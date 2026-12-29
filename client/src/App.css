@@ -641,8 +641,23 @@ a.btn { text-decoration: none; display: inline-block; }
 
 .account-row.with-pages {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.with-pages .account-meta {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.with-pages .pill {
+  max-width: 100%;
   overflow-wrap: anywhere;
+}
+
+.with-pages .row-actions {
+  justify-content: flex-start;
 }
 
 .field.page-picker {

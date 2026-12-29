@@ -96,32 +96,30 @@ router.patch("/:id", (req, res) => {
   }));
 });
 
-router.delete("/:id", (req, res) => {
+router.delete("/:id", async (req, res) => {
   const userId = defaultUserId();
   const row = getScheduled(req.params.id);
   if (!owned(row, userId)) {
     res.status(404).json({ error: "Scheduled video not found" });
     return;
   }
-  const dropFiles = () => {
-    fs.unlink(row.file_path, () => {});
-    if (row.thumb_path) fs.unlink(row.thumb_path, () => {});
-  };
-  if (row.status === "error" || row.status === "done" || row.status === "cancelled") {
-    // Finished rows are inert history and their file is already gone
-    // (consumed by dispatch or deleted on cancel), so remove the row
-    // outright to clear it from the list.
-    deleteScheduled(row.id);
-    dropFiles();
-    res.json({ ok: true });
-    return;
-  }
-  if (row.status !== "scheduled") {
+  const pending = row.status === "scheduled";
+  if (!pending && !["error", "done", "cancelled"].includes(row.status)) {
     res.status(409).json({ error: `Cannot remove an item while it is uploading (status: ${row.status})` });
     return;
   }
-  setScheduledState(row.id, "cancelled");
-  dropFiles();
+  // Stop dispatch synchronously before yielding to filesystem operations.
+  if (pending) setScheduledState(row.id, "cancelled");
+  try {
+    await Promise.all([row.file_path, row.thumb_path].map(file =>
+      file ? fs.promises.rm(file, { force: true }) : undefined
+    ));
+  } catch {
+    // Keep the terminal row so the owner can retry cleanup.
+    res.status(500).json({ error: "The post is inactive, but file cleanup failed. Retry removal." });
+    return;
+  }
+  if (!pending) deleteScheduled(row.id);
   res.json({ ok: true });
 });
 

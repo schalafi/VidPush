@@ -141,6 +141,9 @@ export async function runUploadJob(args: {
   }
   await Promise.allSettled(tasks);
 
-  fs.unlink(filePath, () => {});
-  if (thumbnailPath) fs.unlink(thumbnailPath, () => {});
+  // Finish cleanup before scheduled dispatch announces a terminal status.
+  // A filesystem error must never cause an already published clip to be retried.
+  await Promise.all([filePath, thumbnailPath].map(file => file
+    ? fs.promises.rm(file, { force: true }).catch(() => console.error("Upload file cleanup failed", jobId))
+    : undefined));
 }

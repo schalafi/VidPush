@@ -1,3 +1,4 @@
+import { DraftConflict, openDraft, type Draft } from "./drafts";
 import { useEffect, useRef, useState } from "react";
 import type * as F from "./vendor/fabric";
 import type { StudioProps } from "./Launch";
@@ -24,7 +25,7 @@ function Slider({ label, value, change, min = 0, max = 100 }: {
   </label>;
 }
 
-export default function Studio({ owner, video, start, image, apply, close }: StudioProps & { close: () => void }) {
+export default function Studio({ owner, video, start, image, apply, close, draftId }: StudioProps & { draftId?: string; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -50,6 +51,11 @@ export default function Studio({ owner, video, start, image, apply, close }: Stu
   const [, redraw] = useState(0);
   const refresh = () => redraw(i => i + 1);
   const saved = useRef("");
+  const draft = useRef<Awaited<ReturnType<typeof openDraft>>>();
+  const [autosave, setAutosave] = useState("");
+  const pending = useRef<Promise<void>>();
+  const draftError = useRef(false);
+  const lastDraft = useRef<Omit<Draft, "revision">>();
   const [width, height] = formats[format];
   const scale = Math.min(size[0] / width, size[1] / height) * zoom;
 
@@ -66,7 +72,14 @@ export default function Studio({ owner, video, start, image, apply, close }: Stu
     library(owner).then(setProjects).catch(() => setStatus("Browser storage unavailable. Download your work before closing."));
     loadFabric().then(async f => {
       if (disposed) return;
-      const initial = image && await raster(image).catch(() => null);
+      const store = draftId ? await openDraft(owner, draftId).catch(() => {
+        setAutosave("Autosave unavailable");
+        return undefined;
+      }) : undefined;
+      if (disposed) { store?.close(); return; }
+      draft.current = store;
+      const previous = store?.initial;
+      const initial = !previous && image && await raster(image).catch(() => null);
       if (disposed) return;
       const c = instance = new f.Canvas(canvas.current!, {
         backgroundColor: "#222838", preserveObjectStacking: true,
@@ -76,15 +89,27 @@ export default function Studio({ owner, video, start, image, apply, close }: Stu
       c.on("object:added", ({target}) => {
         if (target?.type === "i-text") Object.assign(target, { hiddenTextareaContainer: modal });
       });
-      if (initial) {
+      let mode: Format = "Landscape";
+      if (previous) {
+        const data = JSON.parse(previous.state);
+        await new Promise<void>(resolve => c.loadFromJSON(data.canvas, () => resolve()));
+        if (disposed) return;
+        mode = data.format;
+        setFormat(mode);
+        setTitle(previous.title);
+        setZoom(previous.zoom);
+        setAlign(previous.align);
+        setStatus("Restored your browser draft." + (draftId !== "dashboard" && !video ? " Reopen the source video to capture more frames." : ""));
+      } else if (initial) {
         const ratio = Math.min(1280 / initial.width, 720 / initial.height);
         c.add(new f.Image(initial, { left: (1280 - initial.width * ratio)/2, top: (720 - initial.height * ratio)/2 }).scale(ratio));
       } else if (image) setStatus("Could not read this thumbnail. Import a JPEG, PNG or WebP.");
-      saved.current = snapshot(c, "Landscape");
+      saved.current = snapshot(c, mode);
+      if (previous) lastDraft.current = { ...previous, state: saved.current };
       history.push(saved.current);
       setEditor({ c, f });
     }).catch(e => setStatus(failure(e)));
-    return () => { disposed = true; observer.disconnect(); instance?.dispose(); modal.close(); };
+    return () => { disposed = true; observer.disconnect(); draft.current?.close(); instance?.dispose(); modal.close(); };
   }, []);
 
   useEffect(() => {
@@ -103,7 +128,45 @@ export default function Studio({ owner, video, start, image, apply, close }: Stu
   const photo = active as F.Image | undefined;
   const dirty = () => !!c && snapshot(c, format) !== saved.current;
   const proceed = () => !dirty() || confirm("Discard unsaved edits?");
-  const exit = () => { if (!busy && proceed()) close(); };
+  // Only save committed canvas states. A render during JSON restoration must
+  // never replace a draft with a half-loaded canvas.
+  const state = history.states[history.index];
+  useEffect(() => {
+    const store = draft.current;
+    if (!store || !state || busy || !c) return;
+    const last = lastDraft.current;
+    if (last && last.state === state && last.title === title && last.zoom === zoom && last.align === align) {
+      if (!pending.current) setAutosave("Saved locally");
+      return;
+    }
+    lastDraft.current = { title, state, zoom, align };
+    setAutosave("Saving…");
+    const write = store.write({ title, state, zoom, align }).then(() => {
+      if (pending.current !== write) return;
+      draftError.current = false;
+      setAutosave("Saved locally");
+    }).catch(error => {
+      if (pending.current !== write) return;
+      draftError.current = true;
+      lastDraft.current = undefined;
+      setAutosave("Draft not saved");
+      setStatus(error instanceof DraftConflict ? error.message : "Autosave failed. Save a project or download your image.");
+    });
+    pending.current = write;
+  }, [state, title, zoom, align, busy, c]);
+
+  useEffect(() => {
+    if (autosave !== "Saving…" && !draftError.current) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [autosave]);
+
+  const exit = async () => {
+    if (busy) return;
+    await pending.current;
+    if ((draft.current && !draftError.current) || proceed()) close();
+  };
   const commit = (mode = format) => {
     if (!c) return;
     c.requestRenderAll();
@@ -146,7 +209,7 @@ export default function Studio({ owner, video, start, image, apply, close }: Stu
     };
     const handlers = {
       "selection:created": refresh, "selection:updated": refresh, "selection:cleared": refresh,
-      "object:modified": () => commit(), "text:editing:exited": () => commit(),
+      "object:modified": () => commit(), "text:changed": () => commit(), "text:editing:exited": () => commit(),
       "path:created": path, "object:moving": moving, "mouse:up": () => setGuides([]),
     };
     for (const [event, handler] of Object.entries(handlers)) c.on(event, handler);
@@ -247,7 +310,7 @@ export default function Studio({ owner, video, start, image, apply, close }: Stu
     void run(async () => {
       const file = await output(c, kind, title);
       if (attach && apply) {
-        apply(file);
+        await apply(file);
         setStatus("Attached to the video. Save to keep editable layers.");
         return;
       }
@@ -264,11 +327,12 @@ export default function Studio({ owner, video, start, image, apply, close }: Stu
       <strong>Thumbnail Studio</strong>
       <input aria-label="Project name" value={title} onChange={e => setTitle(e.target.value)} />
       <button disabled={!c || busy || !title.trim()} onClick={() => save(false)}>Save</button>
+      <small role="status">{autosave}</small>
       <span className="st-space" />
       <button disabled={!c || busy} onClick={() => download("png")}>PNG</button>
       <button disabled={!c || busy} onClick={() => download("jpeg")}>JPEG</button>
       {apply && <button className="st-primary" disabled={!c || busy} onClick={() => download("jpeg", true)}>Use thumbnail</button>}
-      <button aria-label="Close Studio" onClick={exit}>✕</button>
+      <button aria-label="Close Studio" onClick={() => void exit()}>✕</button>
     </header>
     <div className="st-body" ref={el => { if (el) el.inert = busy; }}>
       <aside>

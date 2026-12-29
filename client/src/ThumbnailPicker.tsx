@@ -1,3 +1,4 @@
+import Launch from "./studio/Launch";
 import { useEffect, useId, useRef, useState } from "react";
 import { clampSeekTime, friendlyCaptureError, validateThumbnailFile } from "./thumbnail";
 
@@ -10,6 +11,8 @@ export function formatCaptureTime(sec: number): string {
 }
 
 type Props = {
+  owner: string;
+  thumbnail: File | null;
   file: File;
   disabled?: boolean;
   onThumbnail: (thumb: File | null) => void;
@@ -20,7 +23,7 @@ type Props = {
  * and image upload as the two ways to set it. The thumbnail is applied to
  * YouTube and Instagram uploads; TikTok and Facebook pick their own frame.
  */
-export default function ThumbnailPicker({ file, disabled, onThumbnail }: Props) {
+export default function ThumbnailPicker({ owner, thumbnail, file, disabled, onThumbnail }: Props) {
   const scrubId = useId();
   const [url, setUrl] = useState<string | null>(null);
   const [duration, setDuration] = useState(0);
@@ -218,6 +221,7 @@ export default function ThumbnailPicker({ file, disabled, onThumbnail }: Props) 
           </button>
         )}
       </div>
+      <Launch owner={owner} video={file} start={position} image={thumbnail} apply={useImageFile} disabled={disabled || busy} />
       {err && <div className="banner error" role="alert">{err}</div>}
     </section>
   );

@@ -1,3 +1,4 @@
+import Launch from "./studio/Launch";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ApiError,
@@ -588,6 +589,7 @@ export default function App() {
             Connect each destination separately.
           </p>
         </div>
+        <Launch owner={identityEmail} />
         <button type="button" className="btn ghost" onClick={() => void onLock()}>
           Sign out{identityEmail ? ` (${identityEmail})` : ""}
         </button>
@@ -950,6 +952,8 @@ export default function App() {
                     </div>
                     <div className="queue-side">
                       <ThumbnailPicker
+                        owner={identityEmail}
+                        thumbnail={item.thumbnail}
                         file={item.file}
                         disabled={locked}
                         onThumbnail={(thumb) => patchItem(item.key, { thumbnail: thumb })}

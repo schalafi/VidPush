@@ -77,11 +77,13 @@ YouTube and Facebook schedule natively. For TikTok and Instagram, wait for
 VidPush to confirm that the video is held before closing your browser.
 The web process stores the video, optional cover and schedule under /data.
 
-The independent Modal function `publishing_clock` runs every minute. It reads
+The independent Modal function `publishing_clock` runs every 10 minutes. It reads
 only the next due time from `next-publish-ms` on a read-only Volume mount.
 With an empty or distant queue it exits without contacting the web service.
-For a missing marker, an upload in progress, or a publish time within one
-minute, it requests the web health endpoint. The clock needs no OAuth secrets.
+For a missing marker, an upload in progress, or a publish time within 11
+minutes, it requests the web health endpoint. This covers the next 10-minute
+interval plus a minute for startup and scheduling jitter, within the 15-minute
+web idle window. The clock needs no OAuth secrets.
 Its short runs consume some compute even when there are no posts.
 
 Node checks the authoritative queue immediately on startup and every 15 seconds

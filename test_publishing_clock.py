@@ -13,7 +13,8 @@ class ClockTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             marker = Path(root) / "next-publish-ms"
             self.assertTrue(modal_app.should_wake(marker, 1_000))
-            for text, expected in [("idle", False), ("61001", False), ("61000", True),
+            for text, expected in [("idle", False), ("661001", False), ("661000", True),
+                                   ("601000", True), ("301000", True),
                                    ("1", True), ("0", True), ("invalid", True)]:
                 with self.subTest(text=text):
                     marker.write_text(text)

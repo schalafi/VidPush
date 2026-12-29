@@ -66,6 +66,7 @@ def web():
 # The clock never opens SQLite or receives publishing credentials. The web
 # process is the only writer and also owns Instagram's short-lived file links.
 clock_data = data.with_mount_options(read_only=True)
+CLOCK_MINUTES = 10
 
 
 def should_wake(marker: Path, now_ms: int) -> bool:
@@ -73,15 +74,15 @@ def should_wake(marker: Path, now_ms: int) -> bool:
         value = marker.read_text(encoding="ascii").strip()
         if value == "idle":
             return False
-        # Start the web container one tick ahead. Only Node can claim due rows.
-        return int(value) <= now_ms + 60_000
+        # Cover the next tick plus a minute for startup and scheduling jitter.
+        return int(value) <= now_ms + (CLOCK_MINUTES + 1) * 60_000
     except (FileNotFoundError, ValueError):
         # Bootstrap existing deployments and repair a missing or invalid marker.
         return True
 
 
 @app.function(
-    schedule=modal.Cron("* * * * *"),
+    schedule=modal.Cron(f"*/{CLOCK_MINUTES} * * * *"),
     volumes={"/data": clock_data},
     cpu=0.125,
     memory=128,
@@ -95,7 +96,7 @@ def publishing_clock():
     import time
     from urllib.request import urlopen
 
-    # A warm worker may still have the previous minute's Volume snapshot.
+    # A warm worker may still have the previous tick's Volume snapshot.
     clock_data.reload()
     if not should_wake(Path("/data/next-publish-ms"), int(time.time() * 1000)):
         return "idle"

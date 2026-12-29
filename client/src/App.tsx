@@ -197,7 +197,7 @@ export default function App() {
         if (result.status === "ready" || result.status === "error") {
           setFacebookConnection(null);
           setBanner(result.status === "ready"
-            ? { kind: "info", text: "Facebook authorized. Choose your Page below to finish connecting." }
+            ? { kind: "info", text: "Facebook authorized. Select your Page in Accounts to finish connecting." }
             : { kind: "err", text: result.error ?? "Facebook connection failed." });
           await refreshAuth();
           return;
@@ -257,7 +257,7 @@ export default function App() {
     }
     const oauth = params.get("oauth");
     const message = params.get("message");
-    if (oauth === "facebook_choose") setBanner({ kind: "info", text: "Facebook authorized. Choose the Page to publish to below." });
+    if (oauth === "facebook_choose") setBanner({ kind: "info", text: "Facebook authorized. Select your Page in Accounts to finish connecting." });
     if (oauth === "instagram_ok") setBanner({ kind: "ok", text: "Instagram connected." });
     if (oauth === "facebook_error" || oauth === "instagram_error") setBanner({ kind: "err", text: `Connection failed${message ? `: ${message}` : ""}` });
     if (oauth === "google_ok") setBanner({ kind: "ok", text: "YouTube connected." });
@@ -678,11 +678,13 @@ export default function App() {
             {(["facebook", "instagram"] as const).map(platform => {
               const connection = auth?.[platform];
               const label = platform === "facebook" ? "Facebook Page" : "Instagram";
-              return <div className="account-row" key={platform}>
+              const hasPages = platform === "facebook" && Boolean(auth?.facebookPages.length);
+              const needsPage = hasPages && !connection?.connected;
+              return <div className={hasPages ? "account-row with-pages" : "account-row"} key={platform}>
                 <div className="account-meta">
                   <span className="account-name">{label}</span>
-                  <span className={`pill ${connection?.connected ? "on" : "off"}`}>
-                    {connection?.connected ? connection.name || connection.accountId : connection?.configured ? "Not connected" : "Setup needed"}
+                  <span className={`pill ${connection?.connected ? "on" : needsPage ? "pending" : "off"}`}>
+                    {connection?.connected ? connection.name || connection.accountId : needsPage ? "Select a Page" : connection?.configured ? "Not connected" : "Setup needed"}
                   </span>
                 </div>
                 <div className="row-actions">
@@ -690,6 +692,25 @@ export default function App() {
                   <button type="button" className="btn ghost danger" disabled={anyUploading || (!connection?.accountId && !(platform === "facebook" && auth?.facebookPages.length))}
                     onClick={() => void disconnectMeta(platform).then(refreshAuth).catch(e => setBanner({ kind: "err", text: e.message }))}>Disconnect</button>
                 </div>
+                {hasPages && <div className="field page-picker">
+                  <label htmlFor="facebook-page">
+                    {needsPage ? "Facebook authorized. Select a Page to finish connecting." : "Publish to Facebook Page"}
+                  </label>
+                  <select id="facebook-page" disabled={anyUploading} value={connection?.connected ? connection.accountId ?? "" : ""}
+                    onChange={async e => {
+                      const page = e.currentTarget.selectedOptions[0].text;
+                      try {
+                        await selectFacebookPage(e.currentTarget.value);
+                        await refreshAuth();
+                        setBanner({ kind: "ok", text: `Facebook Page connected to ${page}.` });
+                      } catch (error) {
+                        setBanner({ kind: "err", text: error instanceof Error ? error.message : "Could not select Page." });
+                      }
+                    }}>
+                    <option value="" disabled>Select a Page</option>
+                    {auth?.facebookPages.map(page => <option key={page.id} value={page.id}>{page.name}</option>)}
+                  </select>
+                </div>}
               </div>;
             })}
             {facebookConnection && <div className="field">
@@ -698,16 +719,8 @@ export default function App() {
               <button type="button" className="btn" onClick={() => void navigator.clipboard.writeText(facebookConnection.url).then(() => setBanner({ kind: "info", text: "Authorization link copied. Paste it into your other browser. It expires after 10 minutes." })).catch(() => setBanner({ kind: "info", text: "Right-click the authorization link and copy its address." }))}>Copy authorization link</button>
               <p className="hint">Keep this VidPush tab open. Only use the link yourself.</p>
             </div>}
-            {Boolean(auth?.facebookPages.length) && <div className="field">
-              <label htmlFor="facebook-page">Publish to Facebook Page</label>
-              <select id="facebook-page" disabled={anyUploading} value={auth?.facebook.accountId ?? ""}
-                onChange={e => void selectFacebookPage(e.target.value).then(refreshAuth).catch(error => setBanner({ kind: "err", text: error.message }))}>
-                <option value="" disabled>Choose a Page</option>
-                {auth?.facebookPages.map(page => <option key={page.id} value={page.id}>{page.name}</option>)}
-              </select>
-            </div>}
           </div>
-          <p className="hint">Facebook publishes to a Page. Instagram uses its own professional account and login.</p>
+          <p className="hint">To publish on Facebook, connect your account, then select a Page. Instagram uses its own professional account and login.</p>
             </section>
             <section hidden={sideTab !== "destinations"} aria-label="Destinations">
           <div className="master-actions">

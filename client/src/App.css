@@ -638,3 +638,20 @@ a.btn { text-decoration: none; display: inline-block; }
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+.account-row.with-pages {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  overflow-wrap: anywhere;
+}
+
+.field.page-picker {
+  grid-column: 1 / -1;
+  margin-top: 0;
+  min-width: 0;
+}
+
+.pill.pending {
+  background: rgba(251, 191, 36, 0.12);
+  color: #fcd34d;
+}

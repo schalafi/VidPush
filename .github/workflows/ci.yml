@@ -44,6 +44,7 @@ jobs:
       - run: pip install modal
       - run: modal deploy --env vidpush modal_app.py
         env:
+          MODAL_IMAGE_BUILDER_VERSION: "2025.06"
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
       - run: curl -fsS https://schalafi-vidpush--vidpush-web.modal.run/api/health

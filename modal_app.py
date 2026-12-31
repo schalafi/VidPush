@@ -55,15 +55,21 @@ gpu_image = (
 )
 
 
-@app.function(image=gpu_image, gpu="L4", min_containers=0, max_containers=1,
-              scaledown_window=10, timeout=300, retries=0, cpu=2, memory=8192)
-def studio_render(job: dict) -> bytes:
-    from studio_gpu import render
-    return render(job)
+# Enable after the Modal workspace is eligible for GPU deployments.
+# Keep this value identical during deployment and remote module import.
+STUDIO_GPU_ENABLED = False
+if STUDIO_GPU_ENABLED:
+    @app.function(image=gpu_image, gpu="L4", min_containers=0, max_containers=1,
+                  scaledown_window=10, timeout=300, retries=0, cpu=2, memory=8192)
+    def studio_render(job: dict) -> bytes:
+        from studio_gpu import render
+        return render(job)
 
 
 def start_studio_bridge():
     """Only the authenticated Node API can reach this container-local bridge."""
+    if not STUDIO_GPU_ENABLED:
+        return {}
     import json
     import secrets
     import threading

@@ -8,6 +8,8 @@ Open /studio after signing in. A fresh project starts at Full HD (1920 × 1080).
 
 ## Operations
 
+Modal requires a payment method for GPU deployments even when credits are available. Until the workspace is eligible, keep `STUDIO_GPU_ENABLED = False` in `modal_app.py`. Studio can still edit and export Full HD images. To enable AI, set the flag to True and deploy through main. Check /api/studio/status while signed in, then verify one authorized render. The status route itself uses no GPU.
+
 The signed-in Node API validates the origin, dimensions, seed and upload limits. It queues one render at a time through a loopback bridge in the existing Modal web container. The bridge calls the private studio_render function. Its GPU image includes pinned ComfyUI core and the SHA-256 verified Stability AI SDXL 1.0 base checkpoint under the CreativeML Open RAIL++-M license. See [model card and license](https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0). No user workflows, publishing credentials or shared data Volume are mounted on the worker.
 
 The web process holds job state and previews in memory until three minutes after completion. A web restart can lose a preview. Modal processes inputs and outputs under the workspace's retention settings. Prompt history is not written to the VidPush database. The single-container web limit is required for this first version.

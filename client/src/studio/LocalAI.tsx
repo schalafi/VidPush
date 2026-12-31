@@ -35,6 +35,7 @@ const randomSeed = () => String(crypto.getRandomValues(new Uint32Array(1))[0] % 
 export default function LocalAI({ canvas, format, paint, apply, cloud=false }: Props) {
   const endpoint = cloud ? "/api/studio" : "/ai";
   const [ready, setReady] = useState(false);
+  const [disabled, setDisabled] = useState(false);
   const [message, setMessage] = useState("Checking ComfyUI…");
   const [prompt, setPrompt] = useState("");
   const [whole, setWhole] = useState(cloud && !canvas.getObjects().length);
@@ -50,6 +51,7 @@ export default function LocalAI({ canvas, format, paint, apply, cloud=false }: P
       const response = await fetch(endpoint+"/status");
       const data = await response.json();
       setReady(!!data.ready);
+      setDisabled(cloud && data.ready === false);
       setMessage(data.error || (data.ready ? "" : "AI generation unavailable."));
     } catch { setReady(false); setMessage(cloud ? "Cloud rendering unavailable." : "Restart the local Studio launcher."); }
   }
@@ -141,6 +143,7 @@ export default function LocalAI({ canvas, format, paint, apply, cloud=false }: P
         error instanceof Error ? error.message : "Generation failed.");
     } finally { setRunning(false); }
   }
+  if (disabled) return <section className="st-ai"><h3>AI Studio</h3><small>Cloud rendering is disabled. Editing and Full HD exports are available.</small></section>;
   return <section className="st-ai">
     <h3>AI Studio · {cloud?"Modal L4":"This Mac"}</h3>
     <small>{ready ? (cloud ? "SDXL · On demand" : "● ComfyUI connected") : message}</small>

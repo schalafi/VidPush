@@ -9,6 +9,7 @@ import metaAuthRoutes from "./routes/metaAuth.js";
 import authRoutes from "./routes/auth.js";
 import uploadRoutes from "./routes/upload.js";
 import scheduledRoutes from "./routes/scheduled.js";
+import studioRoutes from "./routes/studio.js";
 import { publicFileRouter } from "./publicFiles.js";
 import { startScheduler } from "./scheduler.js";
 
@@ -52,6 +53,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/auth", metaAuthRoutes);
 app.use("/api/upload", uploadRoutes);
 app.use("/api/scheduled", scheduledRoutes);
+app.use("/api/studio", studioRoutes);
 startScheduler();
 app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
 if (process.env.NODE_ENV === "production") {

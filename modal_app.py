@@ -35,6 +35,72 @@ image = image.run_commands("npm run build").env({
 })
 
 
+# Package the verified checkpoint once in the GPU image. No model downloads
+# or GPU work on dashboard loads, clock ticks or editor status checks.
+gpu_image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .apt_install("git", "curl", "libgl1", "libglib2.0-0")
+    .run_commands(
+        "git clone --depth 1 --branch v0.3.59 https://github.com/Comfy-Org/ComfyUI.git /opt/ComfyUI",
+        "pip install torch==2.7.1 torchvision==0.22.1 torchaudio==2.7.1 --index-url https://download.pytorch.org/whl/cu128",
+        "pip install -r /opt/ComfyUI/requirements.txt transformers==4.55.4 huggingface-hub==0.34.4 numpy==2.2.6",
+        "cd /opt/ComfyUI/models/checkpoints && "
+        "curl --fail --location --retry 3 --silent --show-error "
+        "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/main/sd_xl_base_1.0.safetensors "
+        "-o sd_xl_base_1.0.safetensors && "
+        "echo '31e35c80fc4829d14f90153f4c74cd59c90b779f6afe05a74cd6120b893f7e5b  sd_xl_base_1.0.safetensors' | sha256sum -c -",
+    )
+    .env({"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"})
+    .add_local_file(ROOT / "studio_gpu.py", "/root/studio_gpu.py", copy=True)
+)
+
+
+@app.function(image=gpu_image, gpu="L4", min_containers=0, max_containers=1,
+              scaledown_window=10, timeout=300, retries=0, cpu=2, memory=8192)
+def studio_render(job: dict) -> bytes:
+    from studio_gpu import render
+    return render(job)
+
+
+def start_studio_bridge():
+    """Only the authenticated Node API can reach this container-local bridge."""
+    import json
+    import secrets
+    import threading
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    token = secrets.token_hex(32)
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            if self.path != "/render" or self.headers.get("Authorization") != "Bearer " + token:
+                self.send_error(403)
+                return
+            length = int(self.headers.get("Content-Length", 0))
+            if not 0 < length <= 34 * 1024 * 1024:
+                self.send_error(413)
+                return
+            try:
+                job = json.loads(self.rfile.read(length))
+                start = time.monotonic()
+                data = studio_render.remote(job)
+            except Exception as exc:
+                print("Studio render failed", type(exc).__name__, flush=True)
+                self.send_error(502)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("X-Render-Seconds", str(round(time.monotonic()-start, 1)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return {"STUDIO_BRIDGE_PORT": str(server.server_port), "STUDIO_BRIDGE_TOKEN": token}
+
+
 @app.function(
     image=image,
     secrets=[modal.Secret.from_name("vidpush-config", required_keys=[
@@ -60,7 +126,7 @@ image = image.run_commands("npm run build").env({
 @modal.concurrent(max_inputs=100)
 @modal.web_server(3000, startup_timeout=60)
 def web():
-    subprocess.Popen(["node", "server/dist/index.js"], cwd="/app", env=os.environ.copy())
+    subprocess.Popen(["node", "server/dist/index.js"], cwd="/app", env={**os.environ, **start_studio_bridge()})
 
 
 # The clock never opens SQLite or receives publishing credentials. The web

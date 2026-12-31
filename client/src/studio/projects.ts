@@ -1,4 +1,5 @@
 export const formats = {
+  "Full HD": [1920, 1080],
   Landscape: [1280, 720],
   Portrait: [1080, 1920],
   Square: [1080, 1080],

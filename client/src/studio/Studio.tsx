@@ -1,3 +1,4 @@
+import type LocalAI from "./LocalAI";
 import { DraftConflict, openDraft, type Draft } from "./drafts";
 import { useEffect, useRef, useState } from "react";
 import type * as F from "./vendor/fabric";
@@ -25,7 +26,7 @@ function Slider({ label, value, change, min = 0, max = 100 }: {
   </label>;
 }
 
-export default function Studio({ owner, video, start, image, apply, close, draftId }: StudioProps & { draftId?: string; close: () => void }) {
+export default function Studio({ owner, video, start, image, apply, close, draftId, ai: AI, cloud = false }: StudioProps & { cloud?: boolean; ai?: typeof LocalAI; draftId?: string; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -34,7 +35,7 @@ export default function Studio({ owner, video, start, image, apply, close, draft
   const [editor, setEditor] = useState<{ c: F.Canvas; f: typeof F }>();
   const [title, setTitle] = useState(video?.name.replace(/\.[^.]+$/, "") || "Untitled");
   const [projects, setProjects] = useState<Project[]>([]);
-  const [format, setFormat] = useState<Format>("Landscape");
+  const [format, setFormat] = useState<Format>(cloud ? "Full HD" : "Landscape");
   const [size, setSize] = useState([800, 500]);
   const [zoom, setZoom] = useState(1);
   const [tool, setTool] = useState<typeof tools[number]>("Select");
@@ -89,7 +90,7 @@ export default function Studio({ owner, video, start, image, apply, close, draft
       c.on("object:added", ({target}) => {
         if (target?.type === "i-text") Object.assign(target, { hiddenTextareaContainer: modal });
       });
-      let mode: Format = "Landscape";
+      let mode: Format = format;
       if (previous) {
         const data = JSON.parse(previous.state);
         await new Promise<void>(resolve => c.loadFromJSON(data.canvas, () => resolve()));
@@ -101,8 +102,8 @@ export default function Studio({ owner, video, start, image, apply, close, draft
         setAlign(previous.align);
         setStatus("Restored your browser draft." + (draftId !== "dashboard" && !video ? " Reopen the source video to capture more frames." : ""));
       } else if (initial) {
-        const ratio = Math.min(1280 / initial.width, 720 / initial.height);
-        c.add(new f.Image(initial, { left: (1280 - initial.width * ratio)/2, top: (720 - initial.height * ratio)/2 }).scale(ratio));
+        const ratio = Math.min(width / initial.width, height / initial.height);
+        c.add(new f.Image(initial, { left: (width - initial.width * ratio)/2, top: (height - initial.height * ratio)/2 }).scale(ratio));
       } else if (image) setStatus("Could not read this thumbnail. Import a JPEG, PNG or WebP.");
       saved.current = snapshot(c, mode);
       if (previous) lastDraft.current = { ...previous, state: saved.current };
@@ -346,6 +347,12 @@ export default function Studio({ owner, video, start, image, apply, close, draft
             <button onClick={() => add(new f.Rect({ width: width * .35, height: height * .2, fill: ink }))}>Rectangle</button>
             <button onClick={() => add(new f.Circle({ radius: width * .09, fill: ink }))}>Circle</button>
           </div>
+          {AI && <AI cloud={cloud} canvas={c} format={format} paint={()=>setTool("Mask")} apply={(img,name,masked)=>{
+            if (masked) layers.filter(o=>o.mask && o.visible).forEach(o=>o.set("visible",false));
+            const layer: Layer = new f.Image(img).scale(1);
+            layer.name = name;
+            add(layer);
+          }} />}
           <h3>Video frames</h3>
           {clip && <>
             <video ref={player} muted playsInline preload="auto" onLoadedMetadata={e => {
@@ -366,8 +373,17 @@ export default function Studio({ owner, video, start, image, apply, close, draft
           }} /></label>
           <h3>Canvas</h3>
           <select aria-label="Format" value={format} onChange={e => {
-            const mode = e.target.value as Format; setFormat(mode); setZoom(1); commit(mode);
-          }}>{Object.keys(formats).map(k => <option key={k}>{k}</option>)}</select>
+            const mode = e.target.value as Format;
+            if ((mode==="Full HD" && format==="Landscape") || (mode==="Landscape" && format==="Full HD")) {
+              c.discardActiveObject();
+              const ratio = formats[mode][0]/width;
+              for (const o of c.getObjects()) {
+                o.set({left:o.left!*ratio,top:o.top!*ratio,scaleX:o.scaleX!*ratio,scaleY:o.scaleY!*ratio});
+                o.setCoords();
+              }
+            }
+            setFormat(mode); setZoom(1); commit(mode);
+          }}>{Object.keys(formats).filter(k=>cloud || k!=="Full HD").map(k => <option key={k} value={k}>{k} · {formats[k as Format].join(" × ")}</option>)}</select>
           <label>Background <input type="color" value={String(c.backgroundColor)} onChange={e => { c.backgroundColor = e.target.value; commit(); }}/></label>
           <label><input type="checkbox" checked={align} onChange={e => setAlign(e.target.checked)} /> Snap to canvas</label>
           <button onClick={() => { if (proceed()) {

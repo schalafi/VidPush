@@ -1,3 +1,4 @@
+import StudioAI from "./LocalAI";
 import { useEffect, useState } from "react";
 import { getSession } from "../api";
 import type { StudioProps } from "./Launch";
@@ -56,5 +57,5 @@ export default function StudioPage() {
     return () => { cancelled = true; };
   }, []);
   if (!props) return <p className="page">{error || "Opening Thumbnail Studio…"}</p>;
-  return <Studio {...props} draftId={id || "dashboard"} close={closeStudio} />;
+  return <Studio {...props} cloud ai={StudioAI} draftId={id || "dashboard"} close={closeStudio} />;
 }

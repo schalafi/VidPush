@@ -347,7 +347,7 @@ export default function Studio({ owner, video, start, image, apply, close, draft
             <button onClick={() => add(new f.Rect({ width: width * .35, height: height * .2, fill: ink }))}>Rectangle</button>
             <button onClick={() => add(new f.Circle({ radius: width * .09, fill: ink }))}>Circle</button>
           </div>
-          {AI && <AI cloud={cloud} canvas={c} format={format} paint={()=>setTool("Mask")} apply={(img,name,masked)=>{
+          {AI && <AI key={owner} owner={owner} cloud={cloud} canvas={c} format={format} paint={()=>setTool("Mask")} apply={(img,name,masked)=>{
             if (masked) layers.filter(o=>o.mask && o.visible).forEach(o=>o.set("visible",false));
             const layer: Layer = new f.Image(img).scale(1);
             layer.name = name;

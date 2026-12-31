@@ -4,7 +4,7 @@ Open /studio after signing in. A fresh project starts at Full HD (1920 × 1080).
 
 - Choose Generate image to send just the prompt, seed and dimensions. SDXL samples a 240 × 135 latent for Full HD and decodes it directly to 1920 × 1080. Tiled decoding reduces memory pressure. No super-resolution step runs.
 - Inpaint selection sends a PNG of the rendered artwork and a black-and-white mask, cropped together for localized edits. Small selections use a 1080 × 1080 working square. The browser blends the result back into the original and clips the layer to the painted region.
-- Apply as layer keeps the original editable layers. Discard drops the preview. Stop waiting does not cancel charges for work already queued. Save the project or export the image before clearing browser data.
+- Apply as layer keeps the original editable layers. Close keeps the generation in the gallery. Remove from gallery deletes its local copy and leaves applied layers intact. Stop waiting does not cancel charges for work already queued. Save the project or export the image before clearing browser data.
 
 ## Operations
 
@@ -17,3 +17,9 @@ The web process holds job state and previews in memory until three minutes after
 Inspect **Modal → vidpush → studio_render** for calls, GPU runtime and failures. GPU settings are one L4, zero minimum containers, ten-second scale-down window and 300-second execution timeout. Status checks and project editing never invoke the GPU. Startup, idle time, CPU and memory can add cost. For cost accounting use Modal Usage, not preview latency.
 
 Run the client and server test suites and build before deploying. To smoke-test, generate one synthetic landscape from a new Full HD project. Check preview dimensions, apply, export PNG and verify its pixel size. Do not retry automatically.
+
+## Local generation gallery
+
+Studio saves each completed image, thumbnail, prompt, seed, format and any inpainting patch, strength and source canvas snapshot in IndexedDB. The gallery spans projects in the same Studio account and browser profile on this site. The Mac launcher and hosted Studio have separate galleries. Opening a preview reads the full image locally without running the model. An edit requires the original artwork and mask to apply as a layer.
+
+Clearing site data, browser eviction or ending private browsing can remove local copies. Download important images as PNGs. If a write fails, the card shows Unsaved and remains available only until you refresh or close Studio.

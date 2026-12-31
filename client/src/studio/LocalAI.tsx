@@ -1,19 +1,20 @@
 import "./local.css";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import type { Canvas } from "./vendor/fabric";
 import { output, snapshot, type Layer } from "./engine";
+import { listGenerations, saveGeneration, readGeneration, removeGeneration } from "./generationStore";
+import { gallery, applyWarning, type Summary, type Generation } from "./gallery";
 import { region } from "./region";
 import { formats, type Format } from "./projects";
 
 type Props = {
+  owner: string;
   cloud?: boolean;
   canvas: Canvas;
   format: Format;
   paint: () => void;
   apply: (image: HTMLImageElement, name: string, masked: boolean) => void;
 };
-type Preview = { source: string; patch: HTMLImageElement; result: string; name: string; masked: boolean };
-
 function surface(width: number, height: number) {
   const c = document.createElement("canvas");
   c.width = width; c.height = height;
@@ -32,7 +33,7 @@ async function drawFile(ctx: CanvasRenderingContext2D, file: Blob) {
 
 const randomSeed = () => String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000000);
 
-export default function LocalAI({ canvas, format, paint, apply, cloud=false }: Props) {
+export default function LocalAI({ owner, canvas, format, paint, apply, cloud=false }: Props) {
   const endpoint = cloud ? "/api/studio" : "/ai";
   const [ready, setReady] = useState(false);
   const [disabled, setDisabled] = useState(false);
@@ -41,7 +42,45 @@ export default function LocalAI({ canvas, format, paint, apply, cloud=false }: P
   const [whole, setWhole] = useState(cloud && !canvas.getObjects().length);
   const [seed, setSeed] = useState(randomSeed);
   const [strength, setStrength] = useState(100);
-  const [preview, setPreview] = useState<Preview>();
+  const [{ items, preview }, dispatch] = useReducer(gallery, { items: [] });
+  const [loading, setLoading] = useState(true);
+  const [storageError, setStorageError] = useState("");
+  const [previewError, setPreviewError] = useState("");
+  useEffect(() => {
+    let active = true;
+    listGenerations(owner).then(items => {
+      if (active) dispatch({ type: "restore", items });
+    }).catch(() => {
+      if (active) setStorageError("Could not load the local gallery. Try reopening Studio.");
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [owner]);
+
+  async function openPreview(card: Summary) {
+    setLoading(true);
+    setPreviewError("");
+    try {
+      const item = card.temporary ?? await readGeneration(owner, card.id);
+      if (item) dispatch({ type: "open", item });
+      else setStorageError("Image no longer available. Reload to refresh the gallery.");
+    } catch { setStorageError("Could not read this local image. Try again."); }
+    finally { setLoading(false); }
+  }
+
+  async function remove(item: Generation) {
+    setLoading(true);
+    try {
+      if (!items.find(card => card.id === item.id)?.temporary) await removeGeneration(owner, item.id);
+      dispatch({ type: "remove", item });
+    } catch { setPreviewError("Could not remove the local image. Try again."); }
+    finally { setLoading(false); }
+  }
+
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (preview) dialog.current?.showModal();
+  }, [preview]);
+  const warning = preview && applyWarning(preview, format, () => snapshot(canvas, format));
   const [running, setRunning] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const request = useRef<AbortController>();
@@ -67,10 +106,10 @@ export default function LocalAI({ canvas, format, paint, apply, cloud=false }: P
 
   async function generate() {
     const controller = request.current = new AbortController();
-    setRunning(true); setSeconds(0); setMessage(""); setPreview(undefined);
+    setRunning(true); setSeconds(0); setMessage("");
     try {
       canvas.discardActiveObject();
-      const source = snapshot(canvas,format);
+      const source = whole ? "" : snapshot(canvas,format);
       const [w,h] = formats[format];
       const base = surface(w,h), mask = surface(w,h);
       if (whole) {
@@ -133,26 +172,38 @@ export default function LocalAI({ canvas, format, paint, apply, cloud=false }: P
       }
       layer.putImageData(pixels,0,0);
       base.drawImage(layer.canvas,0,0);
-      const patch = new Image();
-      patch.src = layer.canvas.toDataURL();
-      await patch.decode();
+      const thumb = surface(180, Math.round(180*h/w));
+      thumb.drawImage(base.canvas, 0, 0, thumb.canvas.width, thumb.canvas.height);
       if (cloud) setMessage("Rendered "+rw+" × "+rh+" in "+response.headers.get("X-Render-Seconds")+"s including startup.");
-      setPreview({source,patch,result:base.canvas.toDataURL(),name:"AI · "+prompt.trim().slice(0,40),masked:!whole});
+      const item: Generation = {
+        id: crypto.randomUUID(), created: Date.now(),
+        format, prompt: prompt.trim(), seed,
+        thumbnail: thumb.canvas.toDataURL("image/jpeg", .85),
+        result: base.canvas.toDataURL(),
+        edit: whole ? undefined : { source, patch: layer.canvas.toDataURL(), strength }
+      };
+      setPreviewError("");
+      try {
+        await saveGeneration(owner, item);
+        dispatch({ type: "generated", item });
+      } catch {
+        dispatch({ type: "generated", item, temporary: true });
+      }
     } catch(error) {
       setMessage(controller.signal.aborted ? "Stopped waiting. Rendering may continue." :
         error instanceof Error ? error.message : "Generation failed.");
     } finally { setRunning(false); }
   }
-  if (disabled) return <section className="st-ai"><h3>AI Studio</h3><small>Cloud rendering is disabled. Editing and Full HD exports are available.</small></section>;
   return <section className="st-ai">
     <h3>AI Studio · {cloud?"Modal L4":"This Mac"}</h3>
-    <small>{ready ? (cloud ? "SDXL · On demand" : "● ComfyUI connected") : message}</small>
-    {!ready && <button onClick={check}>Reconnect</button>}
+    <small>{disabled ? "Cloud rendering is disabled. Editing and exports are available." : ready ? (cloud ? "SDXL · On demand" : "● ComfyUI connected") : message}</small>
+    {!ready && !disabled && <button onClick={check}>Reconnect</button>}
     {ready && <>
-      <select aria-label="AI mode" disabled={running} value={whole?"full":"mask"} onChange={e=>{ setWhole(e.target.value==="full"); setPreview(undefined); }}>
+      <select aria-label="AI mode" disabled={running} value={whole?"full":"mask"} onChange={e=>{ setWhole(e.target.value==="full"); }}>
         <option value="mask">Inpaint selection</option><option value="full">Generate image</option>
       </select>
-      {cloud && <small>{whole ? "Native "+formats[format].join(" × ")+" · Prompt only" : "Sends prompt, selected artwork and mask to Modal."} Uses GPU credits.</small>}
+      {cloud && whole && <small>The AI generation resolution follows the selected canvas resolution.</small>}
+      {cloud && <small>{whole ? "Native "+formats[format].join(" × ")+" · Prompt only." : "Sends prompt, selected artwork and mask to Modal."} Uses GPU credits.</small>}
       {!whole && <button onClick={paint}>{hasMask?"Edit mask":"Paint a mask"}</button>}
       <textarea aria-label="AI prompt" placeholder={whole?"Describe your image…":"Describe the replacement…"} rows={4} maxLength={800}
         value={prompt} disabled={running} onChange={e=>setPrompt(e.target.value)}/>
@@ -162,19 +213,57 @@ export default function LocalAI({ canvas, format, paint, apply, cloud=false }: P
         <button disabled={running} onClick={()=>setSeed(randomSeed())}>Randomize seed</button>
       </details>
       {running ? <><small role="status">Generating · {seconds}s</small><button onClick={()=>request.current?.abort()}>Stop waiting</button></> :
-        <button className="st-primary" disabled={!prompt.trim() || !seed || (!whole && !hasMask)} onClick={generate}>Generate</button>}
+        <button className="st-primary" disabled={loading || !prompt.trim() || !seed || (!whole && !hasMask)} onClick={generate}>Generate</button>}
       {message && <small role="status">{message}</small>}
-      {preview && <div className="st-ai-preview">
-        <img src={preview.result} alt="AI preview"/>
-        <div className="st-row">
-          <button onClick={()=>setPreview(undefined)}>Discard</button>
-          <button className="st-primary" onClick={()=>{
-            if(snapshot(canvas,format)!==preview.source) setMessage("Canvas changed. Generate again for your current edits.");
-            else apply(preview.patch,preview.name,preview.masked);
-            setPreview(undefined);
-          }}>Apply as layer</button>
-        </div>
-      </div>}
     </>}
+    <section aria-label="Local generations">
+      <h3>Generations · {items.length}</h3>
+      <small>Saved in this browser. Clearing site data removes saved images.</small>
+      {loading && <small role="status">Loading gallery…</small>}
+      {storageError && <small role="alert">{storageError}</small>}
+      <div className="st-gallery">
+        {items.map((item, i) => <button key={item.id} disabled={running || loading}
+          title={item.prompt} aria-label={`Preview generation ${items.length-i}: ${item.prompt}`}
+          onClick={() => void openPreview(item)}>
+          <img src={item.thumbnail} alt=""/>
+          <span>{item.masked ? "Edit" : "Image"} {items.length-i}{item.temporary && " · Unsaved"}</span>
+        </button>)}
+      </div>
+    </section>
+    {preview && <dialog className="st-ai-preview" ref={dialog} aria-label="AI preview"
+      onKeyDown={e => e.stopPropagation()}
+      onCancel={e => { e.preventDefault(); e.stopPropagation(); if (!loading) dispatch({type:"close"}); }}>
+      <img src={preview.result} alt="AI preview"/>
+      <small>{formats[preview.format].join(" × ")} · Seed {preview.seed}{preview.edit && " · Strength "+preview.edit.strength+"%"}</small>
+      <p>{preview.prompt}</p>
+      {previewError && <small role="alert">{previewError}</small>}
+      {items.some(card => card.id === preview.id && card.temporary) &&
+        <small role="alert">Local save failed. Download this image before closing or refreshing Studio.</small>}
+      {warning && <small role="status">{warning}</small>}
+      <div className="st-row">
+        <button disabled={loading} onClick={()=>dispatch({type:"close"})}>Close</button>
+        <a className="st-button" download={`vidpush-${preview.seed}.png`} href={preview.result}>Download PNG</a>
+        <button className="st-danger" disabled={loading} onClick={()=>void remove(preview)}>Remove from gallery</button>
+        <button className="st-primary" disabled={loading || !!warning} onClick={async ()=>{
+          const activeDialog = dialog.current;
+          const img = new Image();
+          img.src = preview.edit?.patch ?? preview.result;
+          try { await img.decode(); }
+          catch {
+            if (activeDialog === dialog.current) {
+              setStorageError("Could not open this image.");
+              dispatch({type:"close"});
+            }
+            return;
+          }
+          if (!activeDialog?.open || activeDialog !== dialog.current) return;
+          activeDialog.close();
+          const problem = applyWarning(preview, format, () => snapshot(canvas,format));
+          if (problem) setStorageError(problem);
+          else apply(img,"AI · "+preview.prompt.slice(0,40),!!preview.edit);
+          dispatch({type:"close"});
+        }}>Apply as layer</button>
+      </div>
+    </dialog>}
   </section>;
 }

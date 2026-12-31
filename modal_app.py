@@ -57,7 +57,7 @@ gpu_image = (
 
 # Enable after the Modal workspace is eligible for GPU deployments.
 # Keep this value identical during deployment and remote module import.
-STUDIO_GPU_ENABLED = False
+STUDIO_GPU_ENABLED = True
 if STUDIO_GPU_ENABLED:
     @app.function(image=gpu_image, gpu="L4", min_containers=0, max_containers=1,
                   scaledown_window=10, timeout=300, retries=0, cpu=2, memory=8192)
